@@ -9,6 +9,7 @@
 #include "serein/features/history/recording.h"
 #include "serein/features/history/wire_cache.h"
 #include "serein/features/updates/checker.h"
+#include "serein/privacy/alias_sync.h"
 #include "serein/privacy/auto_demo.h"
 #include "serein/privacy/hidden.h"
 #include "serein/privacy/screenshot_protection.h"
@@ -56,6 +57,7 @@ constexpr auto kModules = std::array{
 	Module{ "app.message_menu", RegisterMessageMenu },
 	Module{ "app.inspector", RegisterInspector },
 	Module{ "privacy.hidden", nullptr, Privacy::WatchHiddenChats },
+	Module{ "privacy.alias_sync", nullptr, Privacy::StartAliasSync },
 	Module{ "privacy.auto_demo", Privacy::StartAutoDemoMode },
 	Module{ "privacy.screenshot_protection", Privacy::StartScreenshotProtection },
 	Module{ "privacy.settings_lock", StartSettingsLock },

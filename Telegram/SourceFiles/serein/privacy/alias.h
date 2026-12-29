@@ -5,6 +5,10 @@
 #include "serein/hooks/privacy/alias.h"
 #include "serein/privacy/alias_rules.h"
 
+namespace Main {
+class Session;
+} // namespace Main
+
 namespace Serein::Privacy {
 
 using PeerAliases = base::flat_map<PeerId, QString>;
@@ -15,6 +19,10 @@ using PeerAliases = base::flat_map<PeerId, QString>;
 	not_null<PeerData*> peer,
 	const QString &value,
 	const QString &expected);
+void ApplySyncedAliases(
+	not_null<Main::Session*> session,
+	const PeerAliases &aliases,
+	bool autoEnableIfDisabled);
 
 inline const auto kAliases = Option<QByteArray>{
 	"serein.peerAliases", Scope::Account, QByteArray(),

@@ -1,6 +1,7 @@
 #include "serein/privacy/alias.h"
 
 #include "serein/core/session_lifetime.h"
+#include "serein/privacy/alias_sync.h"
 #include "serein/privacy/options.h"
 
 #include "data/data_peer.h"
@@ -17,6 +18,7 @@
 
 #include <map>
 #include <memory>
+#include <vector>
 
 namespace Serein::Privacy {
 namespace {
@@ -106,7 +108,55 @@ QString SetAlias(
 	}
 	state.aliases = std::move(aliases);
 	peer->localNameChanged();
+	NotifyLocalAliasEdited(peer, value);
 	return {};
+}
+
+void ApplySyncedAliases(
+		not_null<Main::Session*> session,
+		const PeerAliases &aliases,
+		bool autoEnableIfDisabled) {
+	if (aliases.size() > kMaximumAliases) {
+		return;
+	}
+	auto &state = ForSession(session);
+	const auto shouldEnable = autoEnableIfDisabled
+		&& !state.enabled
+		&& !aliases.empty();
+	if (state.aliases == aliases) {
+		if (shouldEnable) {
+			ForDevice().Set(kLocalNames, true);
+		}
+		return;
+	}
+	if (!ForAccount(session).Set(kAliases, SerializeAliases(aliases))) {
+		return;
+	}
+	auto changed = std::vector<PeerId>();
+	for (const auto &[id, name] : state.aliases) {
+		const auto it = aliases.find(id);
+		if (it == aliases.end() || it->second != name) {
+			changed.push_back(id);
+		}
+	}
+	for (const auto &entry : aliases) {
+		if (!state.aliases.contains(entry.first)) {
+			changed.push_back(entry.first);
+		}
+	}
+	state.aliases = aliases;
+	if (shouldEnable) {
+		ForDevice().Set(kLocalNames, true);
+		return;
+	}
+	if (!state.enabled) {
+		return;
+	}
+	for (const auto id : changed) {
+		if (const auto peer = session->data().peerLoaded(id)) {
+			peer->localNameChanged();
+		}
+	}
 }
 
 void ShowAlias(

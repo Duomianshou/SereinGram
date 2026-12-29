@@ -94,6 +94,7 @@ set(serein_test_sources
     serein/messages/markdown.cpp
     serein/messages/persian_calendar.cpp
     serein/privacy/alias_rules.cpp
+    serein/privacy/alias_sync_codec.cpp
     serein/privacy/recorders.cpp
     serein/media/sticker_catalog_rules.cpp
     serein/snapshot/rules.cpp

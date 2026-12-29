@@ -216,6 +216,8 @@ set(serein_sources
     serein/privacy/alias.cpp
     serein/privacy/alias_model.cpp
     serein/privacy/alias_rules.cpp
+    serein/privacy/alias_sync.cpp
+    serein/privacy/alias_sync_codec.cpp
     serein/settings/about.cpp
     serein/settings/home.cpp
     serein/settings/licenses.cpp

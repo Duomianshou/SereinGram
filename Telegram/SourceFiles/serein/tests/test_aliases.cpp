@@ -1,4 +1,5 @@
 #include "serein/privacy/alias_rules.h"
+#include "serein/privacy/alias_sync_codec.h"
 #include "serein/schema/gen/config/aliases.h"
 #include "serein/tests/require.h"
 
@@ -34,4 +35,53 @@ TEST_CASE("Aliases") {
 	Require(ValidAlias(QString::fromUtf8("\u5C0F\u660E"))
 		&& !ValidAlias(QString(97, QChar(u'a'))),
 		"alias length rules");
+}
+
+TEST_CASE("Alias sync codec") {
+	using namespace Serein::Privacy;
+	const auto raw = QByteArray(
+		R"({"nkmrcfg":{"chatNameOverride_1698211254":"Epic Games","userNameOverride_42":"Alice","other":true,"chatNameOverride_0":"bad"}})");
+	const auto parsed = ParseNekoSettingsJson(raw);
+	Require(parsed.has_value(), "neko settings json not parsed");
+	Require(parsed->chats.size() == 1
+		&& parsed->chats.at(1698211254ULL) == QString::fromLatin1("Epic Games"),
+		"chat override not extracted");
+	Require(parsed->users.size() == 1
+		&& parsed->users.at(42ULL) == QString::fromLatin1("Alice"),
+		"user override not extracted");
+
+	const auto chatKey = MakePatchKey(false, 1698211254ULL);
+	const auto userKey = MakePatchKey(true, 42ULL);
+	Require(chatKey == QString::fromLatin1("xfrmk_p_c_1698211254")
+		&& userKey == QString::fromLatin1("xfrmk_p_u_42"),
+		"patch key format mismatch");
+
+	const auto editVal = QString::fromUtf8(
+		SerializePatchValue(QString::fromLatin1("New Epic"), 2000));
+	const auto delVal = QString::fromUtf8(
+		SerializePatchValue(QString(), 2000));
+	const auto staleVal = QString::fromUtf8(
+		SerializePatchValue(QString::fromLatin1("Stale"), 500));
+
+	const auto editPatch = ParsePatchEntry(chatKey, editVal);
+	const auto delPatch = ParsePatchEntry(userKey, delVal);
+	const auto stalePatch = ParsePatchEntry(
+		QString::fromLatin1("xfrmk_p_1698211254"), staleVal);
+	Require(editPatch && !editPatch->isUser && editPatch->bareId == 1698211254ULL
+		&& editPatch->name == QString::fromLatin1("New Epic"),
+		"edit patch parse failed");
+	Require(delPatch && delPatch->isUser && delPatch->name.isEmpty(),
+		"delete patch parse failed");
+	Require(stalePatch && !stalePatch->isUser && stalePatch->timestampMs == 500,
+		"legacy patch parse failed");
+
+	auto merged = *parsed;
+	ApplyPatchesToSnapshot(merged, { *stalePatch }, 1000);
+	Require(merged.chats.at(1698211254ULL) == QString::fromLatin1("Epic Games"),
+		"stale patch should not overwrite newer cloud state");
+	ApplyPatchesToSnapshot(merged, { *editPatch, *delPatch }, 1000);
+	Require(merged.chats.at(1698211254ULL) == QString::fromLatin1("New Epic"),
+		"newer edit patch not applied");
+	Require(merged.users.empty(),
+		"newer delete patch did not remove user override");
 }
