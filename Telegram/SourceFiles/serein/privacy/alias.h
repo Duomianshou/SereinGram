@@ -19,7 +19,7 @@ using PeerAliases = base::flat_map<PeerId, QString>;
 	not_null<PeerData*> peer,
 	const QString &value,
 	const QString &expected);
-void ApplySyncedAliases(
+[[nodiscard]] int ApplySyncedAliases(
 	not_null<Main::Session*> session,
 	const PeerAliases &aliases,
 	bool autoEnableIfDisabled);

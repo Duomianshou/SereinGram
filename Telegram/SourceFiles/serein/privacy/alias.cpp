@@ -8,6 +8,7 @@
 #include "data/data_channel.h"
 #include "data/data_session.h"
 #include "lang/lang_keys.h"
+#include "logs.h"
 #include "main/main_account.h"
 #include "main/main_session.h"
 #include "main/session/session_show.h"
@@ -112,12 +113,14 @@ QString SetAlias(
 	return {};
 }
 
-void ApplySyncedAliases(
+int ApplySyncedAliases(
 		not_null<Main::Session*> session,
 		const PeerAliases &aliases,
 		bool autoEnableIfDisabled) {
 	if (aliases.size() > kMaximumAliases) {
-		return;
+		LOG(("Serein AliasSync: rejected %1 aliases (exceeds limit).").arg(
+			aliases.size()));
+		return -1;
 	}
 	auto &state = ForSession(session);
 	const auto shouldEnable = autoEnableIfDisabled
@@ -126,11 +129,14 @@ void ApplySyncedAliases(
 	if (state.aliases == aliases) {
 		if (shouldEnable) {
 			Expects(ForDevice().Set(kLocalNames, true));
+			return int(aliases.size());
 		}
-		return;
+		return 0;
 	}
 	if (!ForAccount(session).Set(kAliases, SerializeAliases(aliases))) {
-		return;
+		LOG(("Serein AliasSync: failed to persist %1 aliases.").arg(
+			aliases.size()));
+		return -1;
 	}
 	auto changed = std::vector<PeerId>();
 	for (const auto &[id, name] : state.aliases) {
@@ -147,16 +153,17 @@ void ApplySyncedAliases(
 	state.aliases = aliases;
 	if (shouldEnable) {
 		Expects(ForDevice().Set(kLocalNames, true));
-		return;
+		return int(changed.size());
 	}
 	if (!state.enabled) {
-		return;
+		return int(changed.size());
 	}
 	for (const auto id : changed) {
 		if (const auto peer = session->data().peerLoaded(id)) {
 			peer->localNameChanged();
 		}
 	}
+	return int(changed.size());
 }
 
 void ShowAlias(

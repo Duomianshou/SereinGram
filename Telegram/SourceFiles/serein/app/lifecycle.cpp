@@ -39,6 +39,7 @@ void TrackAccounts() {
 } // namespace
 
 void OnWindowStarted(gsl::not_null<Window::SessionController*> window) {
+	TrackAccounts();
 	for (const auto &module : App::Modules()) {
 		if (module.windowStarted) {
 			module.windowStarted(window);
@@ -54,6 +55,12 @@ void OnApplicationStarted() {
 		}
 	}
 	TrackAccounts();
+	Core::App().domain().activeValue(
+	) | rpl::filter([](Main::Account *account) {
+		return account != nullptr;
+	}) | rpl::on_next([](Main::Account *) {
+		TrackAccounts();
+	}, lifetime);
 	Core::App().domain().accountsChanges(
 	) | rpl::on_next(TrackAccounts, lifetime);
 }

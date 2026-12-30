@@ -6,13 +6,16 @@
 #include "serein/privacy/alias_sync_codec.h"
 #include "serein/privacy/options.h"
 #include "apiwrap.h"
+#include "core/application.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
 #include "data/data_peer.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
+#include "logs.h"
 #include "main/main_account.h"
 #include "main/main_session.h"
+#include "window/window_controller.h"
 
 #include <QtCore/QDateTime>
 #include <QtCore/QJsonArray>
@@ -28,6 +31,7 @@
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <set>
 #include <vector>
 
 namespace Serein::Privacy {
@@ -35,11 +39,22 @@ namespace {
 
 constexpr auto kCloudBotId = UserId(1433866570ULL);
 constexpr auto kCloudBotUsername = "NextAloneBot";
-constexpr auto kInitialSyncDelayMs = 2500;
-constexpr auto kPollIntervalMs = 60 * 1000;
+constexpr auto kInitialSyncDelayMs = 1500;
+constexpr auto kActivePollIntervalMs = 8 * 1000;
+constexpr auto kBackgroundPollIntervalMs = 25 * 1000;
+constexpr auto kMinFocusSyncGapMs = qint64(2500);
 constexpr auto kChunkBatchSize = 50;
 constexpr auto kMaxChunks = 512;
 constexpr auto kMaxInflatedBytes = qsizetype(16 * 1024 * 1024);
+
+void ShowSyncToast(const QString &text) {
+	if (text.isEmpty()) {
+		return;
+	}
+	if (const auto window = Core::App().activeWindow()) {
+		window->showToast(text);
+	}
+}
 
 struct ZlibGuard {
 	z_stream &stream;
@@ -99,11 +114,30 @@ class SyncWorker final : public QObject {
 public:
 	explicit SyncWorker(not_null<Main::Session*> session)
 	: _session(session) {
+		LOG(("Serein AliasSync: worker started for user %1.").arg(
+			session->userId().bare));
 		connect(&_timer, &QTimer::timeout, this, [=] {
-			_timer.setInterval(kPollIntervalMs);
+			_timer.setInterval(_appActive
+				? kActivePollIntervalMs
+				: kBackgroundPollIntervalMs);
 			triggerSync();
 		});
 		_timer.start(kInitialSyncDelayMs);
+		Core::App().appDeactivatedValue(
+		) | rpl::on_next([=](bool deactivated) {
+			_appActive = !deactivated;
+			if (_hasSyncedOnce) {
+				_timer.setInterval(_appActive
+					? kActivePollIntervalMs
+					: kBackgroundPollIntervalMs);
+			}
+			if (_appActive) {
+				const auto now = QDateTime::currentMSecsSinceEpoch();
+				if (now - _lastSyncAttemptMs >= kMinFocusSyncGapMs) {
+					triggerSync();
+				}
+			}
+		}, _lifetime);
 		ForDevice().Value(
 			kLocalNames
 		) | rpl::skip(1) | rpl::on_next([=](bool enabled) {
@@ -135,7 +169,7 @@ public:
 			.name = value,
 			.timestampMs = ts,
 		};
-		uploadPatch(key, payload, ts);
+		uploadPatch(key, payload, ts, true);
 	}
 
 	rpl::lifetime &lifetime() {
@@ -145,14 +179,18 @@ public:
 private:
 	void resolveBot(Fn<void(UserData*)> done) {
 		if (const auto user = _session->data().userLoaded(kCloudBotId)) {
-			done(user);
-			return;
+			if (user->accessHash() != 0) {
+				done(user);
+				return;
+			}
 		}
 		const auto username = QString::fromLatin1(kCloudBotUsername);
 		if (const auto peer = _session->data().peerByUsername(username)) {
 			if (const auto user = peer->asUser()) {
-				done(user);
-				return;
+				if (user->accessHash() != 0) {
+					done(user);
+					return;
+				}
 			}
 		}
 		const auto guard = QPointer<SyncWorker>(this);
@@ -169,8 +207,15 @@ private:
 			_session->data().processChats(data.vchats());
 			const auto peer = _session->data().peerLoaded(
 				peerFromMTP(data.vpeer()));
-			done(peer ? peer->asUser() : nullptr);
-		}).fail([=] {
+			const auto user = peer ? peer->asUser() : nullptr;
+			if (!user) {
+				LOG(("Serein AliasSync: resolved @%1 but user is null.").arg(
+					username));
+			}
+			done(user);
+		}).fail([=](const MTP::Error &error) {
+			LOG(("Serein AliasSync: resolve @%1 failed: %2.").arg(
+				username, error.type()));
 			if (guard) {
 				done(nullptr);
 			}
@@ -191,17 +236,30 @@ private:
 			if (guard) {
 				done(result.data().vdata().v);
 			}
-		}).fail([=](const MTP::Error &) {
+		}).fail([=](const MTP::Error &error) {
+			LOG(("Serein AliasSync: %1 failed: %2.").arg(
+				method, error.type()));
 			if (guard) {
 				done(std::nullopt);
 			}
 		}).send();
 	}
 
-	void uploadPatch(const QString &key, const QString &value, qint64 ts) {
+	void uploadPatch(
+			const QString &key,
+			const QString &value,
+			qint64 ts,
+			bool announce) {
 		const auto guard = QPointer<SyncWorker>(this);
 		resolveBot([=](UserData *bot) {
-			if (!guard || !bot) {
+			if (!guard) {
+				return;
+			}
+			if (!bot) {
+				if (announce) {
+					ShowSyncToast(QString::fromUtf8(
+						"\u5907\u6CE8\u4E0A\u4F20\u5931\u8D25\uFF0C\u7A0D\u540E\u81EA\u52A8\u91CD\u8BD5"));
+				}
 				return;
 			}
 			auto obj = QJsonObject();
@@ -214,7 +272,14 @@ private:
 				QString::fromLatin1("saveStorageValue"),
 				params,
 				[=](std::optional<QByteArray> response) {
-					if (!guard || !response) {
+					if (!guard) {
+						return;
+					}
+					if (!response) {
+						if (announce) {
+							ShowSyncToast(QString::fromUtf8(
+								"\u5907\u6CE8\u4E0A\u4F20\u5931\u8D25\uFF0C\u7A0D\u540E\u81EA\u52A8\u91CD\u8BD5"));
+						}
 						return;
 					}
 					const auto i = _pendingUploads.find(key);
@@ -223,6 +288,11 @@ private:
 						_pendingUploads.erase(i);
 					}
 					_lastPatchFingerprint.clear();
+					LOG(("Serein AliasSync: uploaded patch %1.").arg(key));
+					if (announce) {
+						ShowSyncToast(QString::fromUtf8(
+							"\u5907\u6CE8\u5DF2\u4E0A\u4F20\u81F3\u4E91\u7AEF"));
+					}
 				});
 		});
 	}
@@ -231,8 +301,18 @@ private:
 		for (const auto &[key, patch] : _pendingUploads) {
 			const auto payload = QString::fromUtf8(
 				SerializePatchValue(patch.name, patch.timestampMs));
-			uploadPatch(key, payload, patch.timestampMs);
+			uploadPatch(key, payload, patch.timestampMs, false);
 		}
+	}
+
+	[[nodiscard]] bool hasNewlyLoadedBasicChat() const {
+		for (const auto &[bareId, name] : _baseSnapshot.chats) {
+			if (!_mappedAsBasicChat.contains(bareId)
+				&& _session->data().chatLoaded(ChatId(bareId))) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	void triggerSync() {
@@ -240,6 +320,7 @@ private:
 			return;
 		}
 		_inFlight = true;
+		_lastSyncAttemptMs = QDateTime::currentMSecsSinceEpoch();
 		flushPendingUploads();
 		const auto guard = QPointer<SyncWorker>(this);
 		resolveBot([=](UserData *bot) {
@@ -270,6 +351,7 @@ private:
 				}
 				const auto doc = QJsonDocument::fromJson(*raw);
 				if (!doc.isArray()) {
+					LOG(("Serein AliasSync: getStorageKeys returned non-array."));
 					_inFlight = false;
 					return;
 				}
@@ -315,6 +397,7 @@ private:
 				}
 				const auto doc = QJsonDocument::fromJson(*raw);
 				if (!doc.isObject()) {
+					LOG(("Serein AliasSync: getStorageValues(meta) non-object."));
 					_inFlight = false;
 					return;
 				}
@@ -348,10 +431,13 @@ private:
 					&& (!_hasBaseSnapshot || cloudUpdatedAtMs != _lastUpdatedAtMs);
 				if (!needChunks) {
 					if (!_hasBaseSnapshot && (!okCount || numChunks <= 0)) {
+						LOG(("Serein AliasSync: no cloud snapshot found."));
 						_inFlight = false;
 						return;
 					}
-					if (_hasSyncedOnce && fingerprint == _lastPatchFingerprint) {
+					if (_hasSyncedOnce
+						&& fingerprint == _lastPatchFingerprint
+						&& !hasNewlyLoadedBasicChat()) {
 						_inFlight = false;
 						return;
 					}
@@ -390,6 +476,8 @@ private:
 				const auto compressed = QByteArray::fromBase64(payload.toLatin1());
 				const auto inflated = InflateGzip(compressed);
 				if (!inflated) {
+					LOG(("Serein AliasSync: InflateGzip failed (%1 bytes).").arg(
+						compressed.size()));
 					_inFlight = false;
 					return;
 				}
@@ -399,6 +487,8 @@ private:
 			}
 			const auto parsed = ParseNekoSettingsJson(rawJson);
 			if (!parsed) {
+				LOG(("Serein AliasSync: ParseNekoSettingsJson failed (%1 bytes).").arg(
+					rawJson.size()));
 				_inFlight = false;
 				return;
 			}
@@ -434,6 +524,7 @@ private:
 				}
 				const auto doc = QJsonDocument::fromJson(*raw);
 				if (!doc.isObject()) {
+					LOG(("Serein AliasSync: getStorageValues(chunks) non-object."));
 					_inFlight = false;
 					return;
 				}
@@ -442,6 +533,7 @@ private:
 					const auto chunk = ExtractStringValue(
 						values, prefix + QString::number(i));
 					if (!chunk) {
+						LOG(("Serein AliasSync: missing cloud chunk %1.").arg(i));
 						_inFlight = false;
 						return;
 					}
@@ -470,10 +562,15 @@ private:
 			localPending.push_back(entry.second);
 		}
 		ApplyPatchesToSnapshot(merged, localPending, cloudUpdatedAtMs);
+		_mappedAsBasicChat.clear();
 		auto aliases = PeerAliases();
 		for (const auto &[bareId, name] : merged.chats) {
 			const auto chatId = ChatId(bareId);
-			const auto peerId = _session->data().chatLoaded(chatId)
+			const auto isBasic = (_session->data().chatLoaded(chatId) != nullptr);
+			if (isBasic) {
+				_mappedAsBasicChat.insert(bareId);
+			}
+			const auto peerId = isBasic
 				? peerFromChat(chatId)
 				: peerFromChannel(ChannelId(bareId));
 			aliases[peerId] = name;
@@ -483,18 +580,31 @@ private:
 		}
 		const auto autoEnable = !_hasSyncedOnce;
 		_hasSyncedOnce = true;
-		ApplySyncedAliases(_session, aliases, autoEnable);
+		const auto changed = ApplySyncedAliases(_session, aliases, autoEnable);
+		LOG(("Serein AliasSync: applied chats=%1 users=%2 changed=%3 ts=%4.")
+			.arg(merged.chats.size())
+			.arg(merged.users.size())
+			.arg(changed)
+			.arg(cloudUpdatedAtMs));
+		if (changed > 0) {
+			ShowSyncToast(QString::fromUtf8(
+				"\u5DF2\u540C\u6B65 %1 \u6761\u4E91\u7AEF\u5907\u6CE8").arg(
+				changed));
+		}
 	}
 
 	not_null<Main::Session*> _session;
 	QTimer _timer;
 	rpl::lifetime _lifetime;
+	bool _appActive = true;
 	bool _inFlight = false;
 	bool _hasBaseSnapshot = false;
 	bool _hasSyncedOnce = false;
 	qint64 _lastUpdatedAtMs = 0;
+	qint64 _lastSyncAttemptMs = 0;
 	QString _lastPatchFingerprint;
 	CloudRemarksSnapshot _baseSnapshot;
+	std::set<quint64> _mappedAsBasicChat;
 	std::map<QString, CloudRemarkPatch> _pendingUploads;
 
 };

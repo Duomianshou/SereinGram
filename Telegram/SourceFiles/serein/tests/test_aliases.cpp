@@ -84,4 +84,17 @@ TEST_CASE("Alias sync codec") {
 		"newer edit patch not applied");
 	Require(merged.users.empty(),
 		"newer delete patch did not remove user override");
+
+	const auto utf8Raw = QByteArray(
+		"{\"nkmrcfg\":{\"chatNameOverride_3833310085\":\"\xF0\x9F\x94\x8D\xE9\xA2\x91\xE9\x81\x93(1)\"}}");
+	const auto utf8Parsed = ParseNekoSettingsJson(utf8Raw);
+	Require(utf8Parsed && utf8Parsed->chats.size() == 1
+		&& utf8Parsed->chats.contains(3833310085ULL),
+		"large bare id with unicode/emoji failed");
+	auto cfg = PeerAliasesConfig();
+	cfg.names.emplace(
+		QString::number((quint64(0x82ULL) << 48) | 3833310085ULL),
+		utf8Parsed->chats.at(3833310085ULL));
+	Require(ParsePeerAliasesConfig(SerializePeerAliasesConfig(cfg)) == cfg,
+		"serialized channel alias config failed round trip");
 }
