@@ -125,7 +125,7 @@ void ApplySyncedAliases(
 		&& !aliases.empty();
 	if (state.aliases == aliases) {
 		if (shouldEnable) {
-			ForDevice().Set(kLocalNames, true);
+			Expects(ForDevice().Set(kLocalNames, true));
 		}
 		return;
 	}
@@ -146,7 +146,7 @@ void ApplySyncedAliases(
 	}
 	state.aliases = aliases;
 	if (shouldEnable) {
-		ForDevice().Set(kLocalNames, true);
+		Expects(ForDevice().Set(kLocalNames, true));
 		return;
 	}
 	if (!state.enabled) {
