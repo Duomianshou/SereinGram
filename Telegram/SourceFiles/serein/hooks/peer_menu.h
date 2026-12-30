@@ -18,6 +18,11 @@ class SessionController;
 
 namespace Serein::Hooks {
 
+void FillChatListContextMenu(
+	const Ui::Menu::MenuCallback &addAction,
+	gsl::not_null<Window::SessionController*> controller,
+	gsl::not_null<PeerData*> peer,
+	Data::ForumTopic *topic);
 void FillHistoryMenu(
 	const Ui::Menu::MenuCallback &addAction,
 	gsl::not_null<Window::SessionController*> controller,

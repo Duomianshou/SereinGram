@@ -80,6 +80,22 @@ void FillReadExceptionAction(
 
 } // namespace
 
+void FillChatListContextMenu(
+		const Ui::Menu::MenuCallback &addAction,
+		gsl::not_null<Window::SessionController*> controller,
+		gsl::not_null<PeerData*> peer,
+		Data::ForumTopic *topic) {
+	if (topic || peer->isSelf() || peer->migrateTo()) {
+		return;
+	}
+	if (ForDevice().Get(Privacy::kLocalNames)) {
+		const auto show = controller->uiShow();
+		addAction(tr::lng_serein_peer_alias(tr::now), [=] {
+			Privacy::ShowAlias(show, peer);
+		}, &st::menuIconEdit);
+	}
+}
+
 void FillHistoryMenu(
 		const Ui::Menu::MenuCallback &addAction,
 		gsl::not_null<Window::SessionController*> controller,

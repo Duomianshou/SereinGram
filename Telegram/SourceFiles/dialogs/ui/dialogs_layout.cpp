@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "serein/hooks/chats/layout.h"
 #include "serein/hooks/online.h"
 #include "serein/hooks/gen/privacy.h"
+#include "serein/hooks/privacy/alias.h"
 
 #include "base/options.h"
 #include "base/unixtime.h"
@@ -1004,11 +1005,18 @@ void PaintRow(
 			paintPeerBadge(rowName.maxWidth());
 			badgeWidth = widthBefore - rectForName.width();
 		}
-		p.setPen(context.active
+		const auto &baseNameFg = context.active
 			? st::dialogsNameFgActive
 			: context.selected
 			? st::dialogsNameFgOver
-			: st::dialogsNameFg);
+			: st::dialogsNameFg;
+		if (const auto aliasColor = Serein::Privacy::AliasTitleColor(
+				from,
+				baseNameFg->c)) {
+			p.setPen(*aliasColor);
+		} else {
+			p.setPen(baseNameFg);
+		}
 		rowName.draw(p, {
 			.position = rectForName.topLeft(),
 			.availableWidth = rectForName.width(),

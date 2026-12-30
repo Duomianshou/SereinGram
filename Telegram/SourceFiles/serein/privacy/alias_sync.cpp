@@ -40,9 +40,9 @@ namespace {
 constexpr auto kCloudBotId = UserId(1433866570ULL);
 constexpr auto kCloudBotUsername = "NextAloneBot";
 constexpr auto kInitialSyncDelayMs = 1500;
-constexpr auto kActivePollIntervalMs = 8 * 1000;
+constexpr auto kActivePollIntervalMs = 3500;
 constexpr auto kBackgroundPollIntervalMs = 25 * 1000;
-constexpr auto kMinFocusSyncGapMs = qint64(2500);
+constexpr auto kMinFocusSyncGapMs = qint64(2000);
 constexpr auto kChunkBatchSize = 50;
 constexpr auto kMaxChunks = 512;
 constexpr auto kMaxInflatedBytes = qsizetype(16 * 1024 * 1024);

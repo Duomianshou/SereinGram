@@ -1964,6 +1964,11 @@ void Filler::fillContextMenuActions() {
 	addHidePromotion();
 	addToggleArchive();
 	addTogglePin();
+	Serein::Hooks::FillChatListContextMenu(
+		_addAction,
+		_controller,
+		_peer,
+		_topic);
 	if (ViewProfileInChatsListContextMenu.value()) {
 		addInfo();
 	}

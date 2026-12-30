@@ -1,6 +1,7 @@
 #include "serein/settings/privacy.h"
 
 #include "serein/admin/unblock_all.h"
+#include "serein/privacy/alias.h"
 #include "serein/privacy/options.h"
 #include "serein/privacy/qr_scan.h"
 #include "serein/settings/gen/ghost_rows.h"
@@ -52,6 +53,29 @@ const auto kMeta = BuildHelper({
 	builder.addSkip();
 	Ghost::AddSubpageButton(builder, GhostId());
 	HistorySettings::AddSubpageButton(builder, HistoryId());
+	const auto tintButton = AddRow(builder, {
+		.id = u"serein/privacy/local-names-tint"_q,
+		.title = rpl::single(QString::fromUtf8(
+			"\u5DF2\u5907\u6CE8\u540D\u79F0\u6DE1\u6696\u767D\u7740\u8272")),
+		.toggled = ForDevice().Value(Privacy::kLocalNamesTint),
+		.keywords = {
+			u"local name"_q,
+			u"alias"_q,
+			u"remark"_q,
+			u"tint"_q,
+			u"color"_q,
+		},
+		.visual = {
+			.icon = &st::menuIconTagRename,
+			.tile = &st::settingsIconBg2,
+		},
+	});
+	if (tintButton) {
+		tintButton->toggledChanges(
+		) | rpl::on_next([=](bool value) {
+			Expects(ForDevice().Set(Privacy::kLocalNamesTint, value));
+		}, tintButton->lifetime());
+	}
 	EndSection(builder);
 	Privacy::AddLayout(builder);
 	AddSection(builder, {

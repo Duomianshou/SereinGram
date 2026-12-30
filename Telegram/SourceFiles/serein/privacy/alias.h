@@ -29,8 +29,14 @@ inline const auto kAliases = Option<QByteArray>{
 	Category::Privacy, "lng_serein_peer_alias", 0,
 	[](const QByteArray &raw) { return ParseAliases(raw).has_value(); } };
 
+inline constexpr auto kLocalNamesTint = Option<bool>{
+	"serein.localNamesTint", Scope::Device, true,
+	Category::Privacy, "lng_serein_local_names",
+	static_cast<unsigned>(Flag::RefreshDialogList) };
+
 inline void RegisterAliasOptions(Registry &registry) {
 	Expects(registry.Add(kAliases));
+	Expects(registry.Add(kLocalNamesTint));
 }
 
 } // namespace Serein::Privacy

@@ -30,6 +30,7 @@ constexpr auto kMaximumAliasLength = 96;
 struct State {
 	PeerAliases aliases;
 	bool enabled = false;
+	bool tintEnabled = true;
 	rpl::lifetime lifetime;
 };
 
@@ -47,6 +48,7 @@ State &ForSession(not_null<Main::Session*> session) {
 	auto state = std::make_unique<State>();
 	state->aliases = ParseAliases(raw).value_or(PeerAliases());
 	state->enabled = ForDevice().Get(kLocalNames);
+	state->tintEnabled = ForDevice().Get(kLocalNamesTint);
 	ForDevice().Value(
 		kLocalNames
 	) | rpl::skip(1) | rpl::on_next([=, raw = state.get()](bool enabled) {
@@ -56,6 +58,11 @@ State &ForSession(not_null<Main::Session*> session) {
 				peer->localNameChanged();
 			}
 		}
+	}, state->lifetime);
+	ForDevice().Value(
+		kLocalNamesTint
+	) | rpl::skip(1) | rpl::on_next([raw = state.get()](bool enabled) {
+		raw->tintEnabled = enabled;
 	}, state->lifetime);
 	const auto inserted = states.emplace(session, std::move(state)).first;
 	// History() asks for aliases inside Session(), before its lifetime exists.
@@ -84,6 +91,28 @@ const QString &DisplayName(not_null<const PeerData*> peer) {
 	}
 	const auto &alias = Alias(peer);
 	return alias.isEmpty() ? peer->name() : alias;
+}
+
+std::optional<QColor> AliasTitleColor(
+		not_null<const PeerData*> peer,
+		const QColor &baseColor) {
+	if (const auto to = peer->migrateTo()) {
+		return AliasTitleColor(to, baseColor);
+	} else if (const auto broadcast = peer->monoforumBroadcast()) {
+		return AliasTitleColor(broadcast, baseColor);
+	}
+	const auto &state = ForSession(&peer->session());
+	if (!state.enabled
+		|| !state.tintEnabled
+		|| !state.aliases.contains(peer->id)) {
+		return std::nullopt;
+	}
+	const auto luminance = 0.299 * baseColor.red()
+		+ 0.587 * baseColor.green()
+		+ 0.114 * baseColor.blue();
+	return (luminance >= 128.0)
+		? QColor(0xF3, 0xE6, 0xBE)
+		: QColor(0x25, 0x5C, 0x8A);
 }
 
 QString SetAlias(
